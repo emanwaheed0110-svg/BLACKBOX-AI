@@ -1,0 +1,5 @@
+﻿BLACKBOX AI INDUSTRIAL INVESTIGATION
+Machine inspection report.
+Warning: Motor overheating detected.
+Possible vibration fault requires maintenance.
+No confirmed equipment failure.

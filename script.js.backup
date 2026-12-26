@@ -1,0 +1,244 @@
+﻿const API_URL = "http://127.0.0.1:5000";
+const selectedFiles = {
+    sensor: null,
+    image: null,
+    audio: null,
+    document: null
+};
+const fileStatus = document.getElementById("file-status");
+const uploadButton = document.getElementById("upload-btn");
+const chartContainer = document.getElementById("sensor-chart");
+async function checkBackend() {
+    try {
+        const response = await fetch(`${API_URL}/api/health`);
+        if (!response.ok) throw new Error("Backend unavailable");
+        const data = await response.json();
+        console.log("BLACKBOX AI connected:", data);
+    } catch (error) {
+        fileStatus.textContent =
+            "Backend not connected. Start the Flask server.";
+    }
+}
+const fileInputs = document.querySelectorAll(
+    'input[type="file"][data-type]'
+);
+fileInputs.forEach((input) => {
+    input.addEventListener("change", () => {
+        const type = input.dataset.type;
+        selectedFiles[type] = input.files[0] || null;
+        updateFileStatus();
+    });
+});
+function updateFileStatus() {
+    const files = Object.values(selectedFiles).filter(Boolean);
+    if (!files.length) {
+        fileStatus.textContent = "No files selected.";
+        return;
+    }
+    const size = files.reduce((sum, file) => sum + file.size, 0);
+    const names = files.map(file => file.name).join(", ");
+    fileStatus.textContent =
+        `${files.length} file(s) selected (${(size / 1048576).toFixed(2)} MB): ${names}`;
+}
+async function analyzeSensor(filename) {
+    fileStatus.textContent = "Evidence uploaded. AI analysis running...";
+    const response = await fetch(`${API_URL}/api/analyze/sensor`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ filename })
+    });
+    const result = await response.json();
+    if (!response.ok || result.status !== "success") {
+        throw new Error(result.error || "Sensor analysis failed");
+    }
+    renderSensorAnalysis(result);
+    await analyzeRootCause(filename);
+    return result;
+}
+async function analyzeRootCause(filename) {
+    const panel = document.querySelector(".root-cause-panel");
+    if (!panel) return;
+    panel.innerHTML = "<h3>Root Cause Analysis Running...</h3>";
+    try {
+        const response = await fetch(`${API_URL}/api/analyze/root-cause`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ filename })
+        });
+        const result = await response.json();
+        if (!response.ok || result.status !== "success") {
+            throw new Error(result.error || "Root Cause Analysis failed");
+        }
+        const escapeHTML = value =>
+            String(value ?? "").replace(/[&<>"']/g, char => ({
+                "&": "&amp;",
+                "<": "&lt;",
+                ">": "&gt;",
+                '"': "&quot;",
+                "'": "&#039;"
+            })[char]);
+        const findings = Array.isArray(result.findings)
+            ? result.findings : [];
+        panel.innerHTML = `
+            <div class="root-cause-icon">⌕</div>
+            <h3>Root Cause Investigation Results</h3>
+            <p>AI-assisted diagnostic findings from industrial sensor anomalies.</p>
+            <div style="display:flex;gap:18px;flex-wrap:wrap;margin:20px 0;">
+                <div style="background:#142b3c;padding:18px;border-radius:10px;">
+                    <small style="color:#a9bac8;">ANOMALIES EXAMINED</small>
+                    <h2 style="color:white;">${Number(result.anomalies_examined)}</h2>
+                </div>
+                <div style="background:#142b3c;padding:18px;border-radius:10px;">
+                    <small style="color:#a9bac8;">POSSIBLE CAUSES</small>
+                    <h2 style="color:white;">${Number(result.possible_causes_found)}</h2>
+                </div>
+            </div>
+            ${findings.length ? findings.map(item => `
+                <div style="background:#142b3c;border:1px solid #29475a;border-radius:10px;padding:18px;margin:12px 0;">
+                    <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+                        <h3 style="color:#eaf2f8;margin:0;">${escapeHTML(item.sensor)}</h3>
+                        <span style="color:#ffb36b;font-weight:bold;">${escapeHTML(item.severity)} Severity</span>
+                    </div>
+                    <p style="color:#a9bac8;">Reading: ${escapeHTML(item.reading)} | Row: ${escapeHTML(item.row)}</p>
+                    <p style="color:white;"><strong>Possible Cause:</strong> ${escapeHTML(item.possible_cause)}</p>
+                    <p style="color:#a9bac8;"><strong>Recommendation:</strong> ${escapeHTML(item.recommendation)}</p>
+                </div>
+            `).join("") : "<p>No rule-based causes identified in the examined anomalies.</p>"}
+            <p style="color:#a9bac8;font-size:12px;margin-top:18px;">
+                ${escapeHTML(result.disclaimer)}
+            </p>
+        `;
+    } catch (error) {
+        panel.innerHTML = `<h3>Root Cause Analysis Error</h3><p>${escapeHTML(error.message)}</p>`;
+        console.error("Root Cause error:", error);
+    }
+}function renderSensorAnalysis(data) {
+    const normal = Number(data.normal_rows || 0);
+    const anomalies = Number(data.anomalies_detected || 0);
+    const total = Number(data.dataset_rows_analyzed || 0);
+    const records = Array.isArray(data.anomalies) ? data.anomalies : [];
+    const escapeHTML = value =>
+        String(value ?? "").replace(/[&<>"']/g, char => ({
+            "&": "&amp;",
+            "<": "&lt;",
+            ">": "&gt;",
+            '"': "&quot;",
+            "'": "&#39;"
+        })[char]);
+    const rows = records.slice(0, 10).map(item => `
+        <tr>
+            <td>${escapeHTML(item.date || "N/A")}</td>
+            <td>${Number(item.row)}</td>
+            <td>${Number(item.score).toFixed(5)}</td>
+        </tr>
+    `).join("");
+    chartContainer.innerHTML = `
+        <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:18px 0;">
+            <div style="padding:16px;background:#142b3c;border-radius:10px;">
+                <small style="color:#a9bac8;">ROWS ANALYZED</small>
+                <h2 style="color:white;margin:8px 0;">${total}</h2>
+            </div>
+            <div style="padding:16px;background:#142b3c;border-radius:10px;">
+                <small style="color:#a9bac8;">NORMAL ROWS</small>
+                <h2 style="color:#35d6a0;margin:8px 0;">${normal}</h2>
+            </div>
+            <div style="padding:16px;background:#142b3c;border-radius:10px;">
+                <small style="color:#a9bac8;">ANOMALIES</small>
+                <h2 style="color:#ff8c79;margin:8px 0;">${anomalies}</h2>
+            </div>
+        </div>
+        <div id="blackbox-result-chart" style="width:100%;min-height:280px;"></div>
+        <h4 style="color:#eaf2f8;margin:22px 0 10px;">Detected unusual records (first 10)</h4>
+        <div style="overflow-x:auto;">
+            <table style="width:100%;border-collapse:collapse;color:#dce7ef;text-align:left;">
+                <thead>
+                    <tr>
+                        <th style="padding:10px;">Date</th>
+                        <th style="padding:10px;">Row</th>
+                        <th style="padding:10px;">Anomaly score</th>
+                    </tr>
+                </thead>
+                <tbody>${rows || "<tr><td colspan='3'>No anomalies found.</td></tr>"}</tbody>
+            </table>
+        </div>
+        <p style="color:#a9bac8;font-size:12px;margin-top:16px;">
+            ${escapeHTML(data.interpretation)}
+        </p>
+    `;
+    const panelTag = document.querySelector(".chart-panel .panel-tag");
+    if (panelTag) panelTag.textContent = "ANALYSIS COMPLETE";
+    const chart = document.getElementById("blackbox-result-chart");
+    if (window.Plotly) {
+        Plotly.newPlot(chart, [{
+            x: ["Normal rows", "Anomalies"],
+            y: [normal, anomalies],
+            type: "bar",
+            marker: { color: ["#35d6a0", "#ff8c79"] }
+        }], {
+            title: {
+                text: "Sensor Data Analysis",
+                font: { color: "#eaf2f8" }
+            },
+            paper_bgcolor: "rgba(0,0,0,0)",
+            plot_bgcolor: "rgba(0,0,0,0)",
+            font: { color: "#dce7ef" },
+            margin: { t: 50, l: 45, r: 20, b: 50 },
+            yaxis: { title: "Number of records", gridcolor: "#294052" },
+            xaxis: { gridcolor: "#294052" }
+        }, { responsive: true, displayModeBar: false });
+    } else {
+        chart.textContent =
+            `Normal rows: ${normal} | Anomalies: ${anomalies}. Plotly library unavailable.`;
+    }
+}
+uploadButton.addEventListener("click", async () => {
+    const files = Object.entries(selectedFiles).filter(
+        ([type, file]) => file !== null
+    );
+    if (!files.length) {
+        fileStatus.textContent = "Please select at least one file.";
+        return;
+    }
+    uploadButton.disabled = true;
+    uploadButton.textContent = "Uploading...";
+    try {
+        let sensorFilename = null;
+        for (const [type, file] of files) {
+            const formData = new FormData();
+            formData.append("file", file);
+            formData.append("type", type);
+            const response = await fetch(`${API_URL}/api/upload`, {
+                method: "POST",
+                body: formData
+            });
+            const result = await response.json();
+            if (!response.ok) {
+                throw new Error(result.error || `${type} upload failed`);
+            }
+            if (type === "sensor") {
+                sensorFilename = result.saved_filename;
+            }
+            selectedFiles[type] = null;
+            const input = document.querySelector(
+                `input[data-type="${type}"]`
+            );
+            if (input) input.value = "";
+        }
+        updateFileStatus();
+        fileStatus.textContent = "Evidence uploaded successfully!";
+        if (sensorFilename) {
+            await analyzeSensor(sensorFilename);
+            fileStatus.textContent =
+                "Sensor evidence uploaded and AI analysis completed.";
+        }
+    } catch (error) {
+        console.error("BLACKBOX AI error:", error);
+        fileStatus.textContent = `Operation failed: ${error.message}`;
+    } finally {
+        uploadButton.disabled = false;
+        uploadButton.textContent = "Upload Evidence →";
+    }
+});
+checkBackend();
+console.log("BLACKBOX AI frontend initialized.");
+
